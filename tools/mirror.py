@@ -192,8 +192,25 @@ def page_jobs():
         slug = slugs.get(bid)
         if slug:
             jobs.append((f, f"/es/drama/{bid}/{slug}"))
+    # 播放页文件名是抓取时 safe() 处理过的（重音字符变成 _），
+    # 这里用书目 JSON 还原成原始 slug，保证目录名和站内链接（百分号编码）能对上。
+    vmap = {}
+    for jf in glob.glob(os.path.join(ROOT, "data", "books", "*.json")):
+        try:
+            d = json.load(open(jf, encoding="utf-8"))
+        except Exception:
+            continue
+        bi = d.get("bookInfo") or {}
+        bid = str(bi.get("bookId") or "")
+        if not bid:
+            continue
+        slug = bi.get("bookNameEn") or "drama"
+        key = re.sub(r"[^0-9A-Za-z._-]", "_", f"{bid}_{slug}")
+        vmap[key] = f"{bid}_{slug}"
+
     for f in glob.glob(os.path.join(RAW, "video", "*.html")):
-        bslug = os.path.splitext(os.path.basename(f))[0]
+        key = os.path.splitext(os.path.basename(f))[0]
+        bslug = vmap.get(key, key)
         jobs.append((f, f"/es/video/{bslug}"))
     return jobs
 

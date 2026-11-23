@@ -1,63 +1,79 @@
 /**
  * Cloudflare Pages 根中间件 —— 对全部请求生效（static + Functions）。
  *
- * 职责（只做两件事，保持极薄，避免拖慢静态分发）：
- *   1. HTML 响应统一补 `Cache-Control: public, max-age=0, must-revalidate`，
- *      防止镜像页更新后边缘/浏览器继续吃旧 HTML；其它响应（js/css/图片/视频/JSON）原样放行。
- *   2. `/es/` 前缀下的 404（干净 URL 缺静态页、章节页没生成等）不再吐裸 404，
- *      回落到西语首页 `/es/` 的内容，让用户仍有入口。
- *
- * 注意：Pages 的请求顺序是  静态资源 -> Functions -> _middleware，
- * 所以这里拿到的 next() 结果可能已经是静态文件；不要再重复 fetch 一遍静态资源。
+ * 做三件事：
+ *   1. HTML 响应统一补 `Cache-Control: public, max-age=0, must-revalidate`。
+ *   2. **百分号编码路径回退**：站内很多链接带重音字符（如
+ *      `/es/drama/42000027412/El-esposo-rechazado-es-el-se%C3%B1or-demonio/`），
+ *      而静态目录名是原始 UTF-8。这里把路径解码后重试一次，命中就直接返回 200。
+ *      （之前没有这一步，用户点剧集/观看会被打成 404 —— 表现就是「点进去回到首页」。）
+ *   3. 真的 404 时返回站内 404 页，而不是把首页内容塞进 404（那样会掩盖所有坏链接）。
  */
 
-const ES_PREFIX = '/es/';
 const CACHE_REVALIDATE = 'public, max-age=0, must-revalidate';
 
 function isHtml(contentType) {
   return !!contentType && /text\/html/i.test(contentType);
 }
 
+function safeDecode(p) {
+  try {
+    return decodeURIComponent(p);
+  } catch {
+    return p;
+  }
+}
+
+async function fetchAsset(env, url) {
+  try {
+    if (env && env.ASSETS && typeof env.ASSETS.fetch === 'function') {
+      return await env.ASSETS.fetch(new Request(url.toString(), { method: 'GET' }));
+    }
+    return await fetch(url.toString());
+  } catch {
+    return null;
+  }
+}
+
 export async function onRequest(context) {
   const { request, next } = context;
-
-  // 只处理 GET/HEAD；POST 等直接放行（本项目没有接口）
   const method = (request.method || 'GET').toUpperCase();
   if (method !== 'GET' && method !== 'HEAD') return next();
 
-  /** @type {Response} */
-  const response = await next();
-  const contentType = response.headers.get('content-type');
+  let response = await next();
   const url = new URL(request.url);
 
-  // —— 1) HTML：强制回源校验缓存
+  // —— 2) 百分号编码路径：解码后重试一次
+  if (response.status === 404 && url.pathname.includes('%')) {
+    const decodedPath = safeDecode(url.pathname);
+    if (decodedPath !== url.pathname) {
+      const retry = await fetchAsset(context.env, new URL(decodedPath, url.origin));
+      if (retry && retry.ok) {
+        const headers = new Headers(retry.headers);
+        headers.set('Cache-Control', CACHE_REVALIDATE);
+        headers.set('X-Dranabox-Route', 'decoded-retry');
+        return new Response(retry.body, { status: 200, headers });
+      }
+    }
+  }
+
+  const contentType = response.headers.get('content-type');
+
   if (isHtml(contentType)) {
     const headers = new Headers(response.headers);
     headers.set('Cache-Control', CACHE_REVALIDATE);
     headers.set('X-Content-Type-Options', 'nosniff');
     headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
 
-    if (response.status === 404 && url.pathname.startsWith(ES_PREFIX)) {
-      // —— 2) /es/ 的 404 -> 渲染 /es/ 首页内容（保持 404 状态码，避免污染 SEO 索引）
-      try {
-        const homeUrl = new URL(ES_PREFIX, url.origin);
-        const home = context.env && context.env.ASSETS && typeof context.env.ASSETS.fetch === 'function'
-          ? await context.env.ASSETS.fetch(new Request(homeUrl.toString(), { method: 'GET' }))
-          : await fetch(homeUrl.toString(), { method: 'GET' });
-
-        if (home && home.ok && isHtml(home.headers.get('content-type'))) {
-          headers.set('X-Dranabox-Fallback', 'es-home');
-          headers.set('X-Robots-Tag', 'noindex, follow');
-          headers.set('Content-Type', home.headers.get('content-type') || 'text/html; charset=utf-8');
-          headers.delete('Content-Length'); // 内容变了，长度交给运行时重算
-          return new Response(method === 'HEAD' ? null : home.body, {
-            status: 404,
-            statusText: 'Not Found',
-            headers,
-          });
-        }
-      } catch {
-        // 首页也取不到：退回原始 404
+    // —— 3) 真 404：给品牌化的 404 页（保留 404 状态码，不污染 SEO）
+    if (response.status === 404) {
+      const notFound = await fetchAsset(context.env, new URL('/404.html', url.origin));
+      if (notFound && notFound.ok) {
+        const h2 = new Headers(notFound.headers);
+        h2.set('Cache-Control', CACHE_REVALIDATE);
+        h2.set('X-Robots-Tag', 'noindex, follow');
+        h2.set('X-Dranabox-Route', '404-page');
+        return new Response(method === 'HEAD' ? null : notFound.body, { status: 404, headers: h2 });
       }
     }
 
@@ -69,6 +85,5 @@ export async function onRequest(context) {
     });
   }
 
-  // 非 HTML：原样放行（Functions 返回的 302/JSON 也在这里通过）
   return response;
 }
