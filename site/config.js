@@ -49,24 +49,18 @@ window.DBX = {
      只做 Android：内置浏览器下不了 APK，必须先让用户「用浏览器打开」。
      auto: 进页面就弹；sticky: 关掉弹窗后顶部留一条常驻提示 */
   inAppGuide: {
-    /* guideLanding: true 时，FB/IG 内置浏览器进来的用户直接跳 /guia/ 整屏引导页；
-       false 则留在正常页面 + 弹窗 */
+    auto: true,        // 命中 FB/IG/LINE/WebView 进页面就弹（只有「在浏览器中打开」，没有取消）
+    onDownload: true,  // 关掉弹窗后再点下载，还会弹
+    sticky: false,     // 不留顶部常驻条
     guideLanding: false,
-    auto: false,      // 进页面不弹
-    sticky: false,    // 不留顶部常驻条
-    onDownload: false, // 应用内浏览器点下载也不提示，直接跳下载地址
     title: "Abre esta página en tu navegador",
     body:
-      "Estás dentro de la app de Facebook o Instagram y desde aquí no se " +
-      "pueden descargar archivos. Abre la página en tu navegador para instalar " +
-      "DramaBox Ilimitado.",
-    steps: [
-      "Toca el menú de tres puntos (arriba a la derecha).",
-      "Elige «Abrir en el navegador» o «Abrir en Chrome».",
-      "Vuelve a pulsar Descargar en la página que se abre."
-    ],
-    cta: "Entendido",
-    stickyText: "Abre esta página en Chrome para descargar la app"
+      "Estás dentro de la app de Facebook o Instagram. Toca el botón y la " +
+      "página se abrirá en Chrome, donde la descarga funciona sin problemas.",
+    cta: "Abrir en el navegador",
+    copied: "Enlace copiado",
+    copyCta: "Copiar enlace",
+    copyHint: "Si no se abrió, pega el enlace en Chrome."
   },
 
   /* 破解版第三方下载的安全提示（点下载先弹这个，再跳 downloadUrl） */

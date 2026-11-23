@@ -295,26 +295,66 @@
   function showInAppGuide() {
     if (qs("#db-inapp")) return;
     var g = CFG.inAppGuide || {};
-    var steps = g.steps || g.stepsAndroid || [];
-    var list = steps.map(function (t, i) {
-      return '<li><span class="db-step-n">' + (i + 1) + "</span><span>" + t + "</span></li>";
-    }).join("");
     var w = D.createElement("div");
     w.id = "db-inapp";
     w.innerHTML =
       '<div class="db-mask"></div><div class="db-sheet db-inapp-sheet">' +
+      '<img class="db-guide-ico" src="/static/img/logo.png" alt="">' +
       "<h3>" + (g.title || "Abre esta página en tu navegador") + "</h3>" +
       '<p class="db-notice-lead">' + (g.body || "") + "</p>" +
-      '<ol class="db-steps">' + list + "</ol>" +
-      '<button class="db-btn" id="db-inapp-ok">' + (g.cta || "Entendido") + "</button>" +
+      '<p class="db-hint" id="db-hint"></p>' +
+      '<button class="db-btn" id="db-open">' + (g.cta || "Abrir en el navegador") + "</button>" +
       "</div>";
     D.body.appendChild(w);
-    var done = function () {
-      w.remove();
-      if ((CFG.inAppGuide || {}).sticky !== false) showInAppBar();
-    };
-    on(qs(".db-mask", w), "click", done);
-    on(qs("#db-inapp-ok", w), "click", done);
+
+    var btn = qs("#db-open", w);
+    var hint = qs("#db-hint", w);
+    var clicked = false;
+
+    // 用 intent:// 把当前页面交给系统浏览器（BROWSABLE，让用户选默认浏览器）
+    function intentUrl() {
+      var fallback = encodeURIComponent(location.href);
+      return "intent://" + location.host + location.pathname + (location.search || "") +
+        "#Intent;scheme=https;action=android.intent.action.VIEW;" +
+        "category=android.intent.category.BROWSABLE;" +
+        "S.browser_fallback_url=" + fallback + ";end";
+    }
+
+    function copyLink() {
+      var done = function () {
+        btn.textContent = g.copied || "Enlace copiado";
+        hint.textContent = g.copyHint || "";
+      };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(location.href).then(done).catch(done);
+        } else {
+          var t = D.createElement("textarea");
+          t.value = location.href;
+          D.body.appendChild(t);
+          t.select();
+          try { D.execCommand("copy"); } catch (e) {}
+          t.remove();
+          done();
+        }
+      } catch (e) { done(); }
+    }
+
+    on(btn, "click", function () {
+      // 第二次点击 = 复制链接兜底
+      if (clicked) { copyLink(); return; }
+      clicked = true;
+      var url = intentUrl();
+      window.__lastIntent = url; // 便于真机/自动化排查
+      try { location.href = url; } catch (e) {}
+      // 1.6 秒还没离开页面 = intent 被拦，切成复制链接
+      setTimeout(function () {
+        if (D.visibilityState === "visible") {
+          btn.textContent = g.copyCta || "Copiar enlace";
+          hint.textContent = g.copyHint || "";
+        }
+      }, 1600);
+    });
   }
 
   /* ---------- 3. 移动端抽屉菜单 ---------- */
